@@ -1,0 +1,158 @@
+#!/bin/bash
+#Author:Nama
+# ANSI escape codes for text colors
+BLACK="\033[30m"
+RED="\033[31m"
+GREEN="\033[32m"
+YELLOW="\033[33m"
+BLUE="\033[34m"
+MAGENTA="\033[35m"
+CYAN="\033[36m"
+WHITE="\033[37m"
+NC="\033[0m"
+IPurple="\033[0;95m"
+# Default SSH user
+DEFAULT_USER="root"
+# Function to display help/usage details
+display_help() {
+    echo "Usage: $0"
+    echo
+    echo "Remote SSH with simplified and streamlined options."
+    echo
+    echo "Local script execution on a remote host:"
+    echo -e "${YELLOW}# anyscript local_script.sh <remote_hostname>${NC}"
+    echo
+    echo -e "Local script parallel execution on a multiple remote hosts: ${MAGENTA}>>>> High Speed >>>>${NC}"
+    echo -e "${GREEN}# anyscript local_script.sh <hosts_inventory.txt>${NC}"
+    echo
+    echo "Local script serial execution on a multiple remote hosts:"
+    echo -e "${CYAN}# anyscript local_script.sh <hosts_inventory.txt> -wait${NC}"
+    echo
+    echo -e "Execute commands parallel on multiple remote hosts: ${MAGENTA}>>>> High Speed >>>>${NC}"
+    echo -e "${GREEN}# anyscript <hosts_inventory.txt> <command>${NC}"
+    echo -e "${GREEN}# anyscript <hosts_inventory.txt> \"<commands>\"${NC}"
+    echo
+    echo "Execute commands serially on multiple remote hosts:"
+    echo -e "${CYAN}# anyscript <hosts_inventory.txt> -wait <command>${NC}"
+    echo -e "${CYAN}# anyscript <hosts_inventory.txt> -wait \"<commands>\"${NC}"
+    echo
+    echo "Execute command on a remote hosts:"
+    echo -e "${YELLOW}# myssh <remote_hostname> <command>${NC}"
+    echo
+    echo -e "${IPurple}FYI: Re-boot,Shut-down,Power-off,Init,Halt,rm -rf,kill -9 commands are disabled${NC}"
+    echo
+    echo "Report bugs to Nama"
+    exit 0
+}
+# Check if the first argument is --help or -h
+if [[ "$1" == "--help" || "$1" == "-h" || -z "$1" ]] && [[ ! "$2" =~ \.(sh|ksh|bash|csh|tcsh|zsh)$ ]] || [[ ! -f "$2" && $(echo "$2" | egrep -ico 'hutdown|eboot|init |powerof|halt|rm -|kill -') -gt 0 ]]; then
+    display_help
+fi
+#-----------------------------------------------------------------------------#
+# Check if the script is called with exactly one argument inventory file
+if [ -n "$1" ] && [ -n "$2" ] && [ -f "$2" ] && [ "$3" != "-wait" ] && [[ "$1" =~ \.(sh|ksh|bash|csh|tcsh|zsh)$ ]] && [[ ! "$2" =~ \.(sh|ksh|bash|csh|tcsh|zsh)$ ]]; then
+script_execution="$1"
+remote_hostname="$2"
+# Maximum number of parallel connections
+MAX_PARALLEL=600
+count=0
+# Read hosts into an array
+mapfile -t hosts <<< "$(sed '/^$/d;s/ //g' "$remote_hostname" | grep '.'| sort -fu |awk '{print tolower($0)}')"
+# Start SSH connections
+for host in "${hosts[@]}"; do
+  cat "$script_execution" | myssh "${DEFAULT_USER}"@$host 'bash -s' &
+  ((count++))
+# Wait for current batch to finish before starting new connections
+if [[ $count -ge $MAX_PARALLEL ]]; then
+    wait
+    count=0
+fi
+done
+wait
+#-----------------------------------------------------------------------------#
+# Check if the script is called for single hostname
+elif [ -n "$1" ]  && [[ "$1" =~ \.(sh|ksh|bash|csh|tcsh|zsh)$ ]] && [ -n "$2" ] && [ ! -f "$2" ] && [ "$3" != "-wait" ]; then
+script_execution="$1"
+remote_hostname="$2"
+#Start SSH connections
+cat "$script_execution" | myssh "${DEFAULT_USER}"@"$remote_hostname" 'bash -s'
+#-----------------------------------------------------------------------------#
+# Check if the script is called with an inventory file and a command
+elif [[ -n "$1" ]] && [[ -n "$2" ]] && [[ -f "$1" ]] && [[ ! "$1" =~ \.(sh|ksh|bash|csh|tcsh|zsh)$ ]] && [[ ! -f "$2" ]] && [[ "$2" != "-wait" ]] && [[ "$3" != "-wait" ]]; then
+    inventory_file="$1"
+    command_to_execute="$2"
+# Maximum number of parallel connections
+MAX_PARALLEL=600
+count=0
+    # Read hosts into an array
+    mapfile -t hosts <<< "$(sed '/^$/d;s/ //g' "$inventory_file" | grep '.'| sort -fu |awk '{print tolower($0)}')"
+    # Start SSH connections to execute the command
+    for host in "${hosts[@]}"; do
+        myssh "${DEFAULT_USER}"@"$host" "$command_to_execute" 2>&1 | sed "s|^|$host: |" || true &
+        ((count++))
+# Wait for current batch to finish before starting new connections
+if [[ $count -ge $MAX_PARALLEL ]]; then
+    wait
+    count=0
+fi
+done
+wait
+#-----------------------------------------------------------------------------#
+# Check if the script is called with an inventory file and a command for single hostname from inventory file
+elif [[ -n "$1" ]] && [[ -n "$2" ]] && [[ -n "$3" ]] && [[ -f "$1" ]] && [[ ! "$1" =~ \.(sh|ksh|bash|csh|tcsh|zsh)$ ]] && [[ ! -f "$2" ]] && [[ "$3" != "-wait" ]] && [[ "$2" == "-wait" ]]; then
+    inventory_file="$1"
+    command_to_execute="$3"
+    # Read hosts into an array
+        mapfile -t hosts <<< "$(sed '/^$/d;s/ //g' "$inventory_file" | grep '.'| sort -fu |awk '{print tolower($0)}')"
+    # Start SSH connections to execute the command
+    for host in "${hosts[@]}"; do
+    myssh "${DEFAULT_USER}"@"$host" "$command_to_execute" 2>&1 | sed "s|^|$host: |" || true &
+    echo "-"
+wait
+done
+#-----------------------------------------------------------------------------#
+# Check if the script is called for single hostname from inventory file.
+elif [ -n "$1" ] && [ -n "$2" ] && [ -f "$2" ] && [ "$3" == "-wait" ] && [[ "$1" =~ \.(sh|ksh|bash|csh|tcsh|zsh)$ ]]; then
+script_execution="$1"
+remote_hostname="$2"
+# Read hosts into an array
+mapfile -t hosts <<< "$(sed '/^$/d;s/ //g' "$remote_hostname" | grep '.'| sort -fu |awk '{print tolower($0)}')"
+# Start SSH connections
+for host in "${hosts[@]}"; do
+  cat "$script_execution" | myssh "${DEFAULT_USER}"@$host 'bash -s' &
+wait
+#echo "-"
+done
+#-----------------------------------------------------------------------------#
+else
+    echo "Usage: $0"
+    echo
+    echo "Remote SSH with simplified and streamlined options."
+    echo
+    echo "Local script execution on a remote host:"
+    echo -e "${YELLOW}# anyscript local_script.sh <remote_hostname>${NC}"
+    echo
+    echo -e "Local script parallel execution on a multiple remote hosts: ${MAGENTA}>>>> High Speed >>>>${NC}"
+    echo -e "${GREEN}# anyscript local_script.sh <hosts_inventory.txt>${NC}"
+    echo
+    echo "Local script serial execution on a multiple remote hosts:"
+    echo -e "${CYAN}# anyscript local_script.sh <hosts_inventory.txt> -wait${NC}"
+    echo
+    echo -e "Execute commands parallel on multiple remote hosts: ${MAGENTA}>>>> High Speed >>>>${NC}"
+    echo -e "${GREEN}# anyscript <hosts_inventory.txt> <command>${NC}"
+    echo -e "${GREEN}# anyscript <hosts_inventory.txt> \"<commands>\"${NC}"
+    echo
+    echo "Execute commands serially on multiple remote hosts:"
+    echo -e "${CYAN}# anyscript <hosts_inventory.txt> -wait <command>${NC}"
+    echo -e "${CYAN}# anyscript <hosts_inventory.txt> -wait \"<commands>\"${NC}"
+    echo
+    echo "Execute command on a remote hosts:"
+    echo -e "${YELLOW}# myssh <remote_hostname> <command>${NC}"
+    echo
+    echo "Report bugs to ut3hm2"
+    exit 0
+fi
+#-----------------------------------------------------------------------------#
+# Optionally, wait for all connections to complete
+wait
+
